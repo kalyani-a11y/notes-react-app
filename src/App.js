@@ -17,10 +17,15 @@ class App extends Component {
       newTag: false,
       error: '',
       searchQuery: '',
+      filters: {
+        tag: ''
+      },
+      selectedNoteIds: {},
       page: 1,
       perPage: 12,
       hasMore: true,
-      isLoadingNotes: false
+      isLoadingNotes: false,
+      isBulkDeleting: false
     };
   }
 
@@ -31,11 +36,80 @@ class App extends Component {
     })
   }
 
+  // PUBLIC_INTERFACE
+  setFilter = (partialFilters) => {
+    /** Update list filters and refresh notes from page 1 (preserves server-side search + pagination flow). */
+    const nextFilters = { ...this.state.filters, ...partialFilters };
+    this.setState({ filters: nextFilters }, () => {
+      this.getNotes({ page: 1 });
+    });
+  }
+
+  // PUBLIC_INTERFACE
+  toggleNoteSelection = (noteId) => {
+    /** Toggle bulk-selection checkbox for a note id. */
+    this.setState((prev) => {
+      const nextSelected = { ...prev.selectedNoteIds };
+      if (nextSelected[noteId]) {
+        delete nextSelected[noteId];
+      } else {
+        nextSelected[noteId] = true;
+      }
+      return { selectedNoteIds: nextSelected };
+    });
+  }
+
+  // PUBLIC_INTERFACE
+  clearSelection = () => {
+    /** Clear all selected notes (bulk actions). */
+    this.setState({ selectedNoteIds: {} });
+  }
+
+  // PUBLIC_INTERFACE
+  bulkDeleteSelectedNotes = () => {
+    /**
+     * Bulk delete selected notes.
+     * Uses existing REST delete endpoint per note (no server bulk endpoint assumed).
+     * Refreshes current list view after completion.
+     */
+    const ids = Object.keys(this.state.selectedNoteIds)
+      .filter((k) => this.state.selectedNoteIds[k])
+      .map((k) => parseInt(k, 10))
+      .filter((n) => !Number.isNaN(n));
+
+    if (ids.length === 0) return;
+
+    const confirmed = window.confirm(`Delete ${ids.length} selected note(s)? This cannot be undone.`);
+    if (!confirmed) return;
+
+    this.setState({ isBulkDeleting: true });
+
+    // Delete in parallel; for large lists consider throttling, but typical page size is small (perPage=12).
+    const deletePromises = ids.map((id) => axios.delete(urlFor(`notes/${id}`)));
+
+    Promise.allSettled(deletePromises)
+      .then((results) => {
+        const failed = results.filter((r) => r.status === 'rejected').length;
+        if (failed > 0) {
+          this.setState({ error: `Failed to delete ${failed} note(s). Please retry.` });
+        }
+
+        this.setState({ selectedNoteIds: {} });
+
+        // Refresh current list view (preserve current search/page/filters).
+        this.getNotes();
+      })
+      .finally(() => {
+        this.setState({ isBulkDeleting: false });
+      });
+  }
+
   getNotes = (options = {}) => {
     const nextQuery =
       options.searchQuery !== undefined ? options.searchQuery : this.state.searchQuery;
     const nextPage = options.page !== undefined ? options.page : this.state.page;
     const nextPerPage = options.perPage !== undefined ? options.perPage : this.state.perPage;
+    const nextFilters = this.state.filters;
 
     this.setState({ isLoadingNotes: true });
 
@@ -51,17 +125,35 @@ class App extends Component {
       params.search = nextQuery.trim();
     }
 
+    // Filtering:
+    // We avoid assuming server support for arbitrary filters.
+    // - If server supports `tag`, it will filter server-side.
+    // - If not, we will filter client-side after fetching.
+    if (nextFilters && nextFilters.tag && nextFilters.tag.trim().length > 0) {
+      params.tag = nextFilters.tag.trim();
+    }
+
     axios
       .get(urlFor('notes'), { params })
       .then((res) => {
-        const notes = Array.isArray(res.data) ? res.data : [];
+        const rawNotes = Array.isArray(res.data) ? res.data : [];
+        const tagFilter = nextFilters && nextFilters.tag ? nextFilters.tag.trim().toLowerCase() : '';
+        const notes = tagFilter
+          ? rawNotes.filter((n) => {
+              const tags = Array.isArray(n.tags) ? n.tags : [];
+              return tags.some((t) => (t && t.name ? String(t.name).toLowerCase() : '').includes(tagFilter));
+            })
+          : rawNotes;
+
         this.setState({
           notes,
           searchQuery: nextQuery,
           page: nextPage,
           perPage: nextPerPage,
           // If the server returns fewer than per_page items, we assume there's no next page.
-          hasMore: notes.length >= nextPerPage,
+          // Note: if we applied client-side tag filtering, hasMore may become conservative (it can disable Next early).
+          // We prefer not to break server-side paging; keep this heuristic on raw server results length.
+          hasMore: rawNotes.length >= nextPerPage,
           isLoadingNotes: false
         });
       })
@@ -96,6 +188,13 @@ class App extends Component {
     } else {
       return axios.post(urlFor('notes'), data);
     }
+  }
+
+  // PUBLIC_INTERFACE
+  autosaveNote = (data, id) => {
+    /** Autosave an existing note without changing UI state (does not close the editor). */
+    if (!id) return Promise.reject(new Error('autosaveNote requires an id'));
+    return axios.patch(urlFor(`notes/${id}`), data);
   }
 
   submitNote = (data, id) => {
@@ -160,7 +259,21 @@ class App extends Component {
   }
 
   render() {
-    const { showNote, notes, note, newTag, error, searchQuery, page, perPage, hasMore, isLoadingNotes } = this.state;
+    const {
+      showNote,
+      notes,
+      note,
+      newTag,
+      error,
+      searchQuery,
+      filters,
+      selectedNoteIds,
+      page,
+      perPage,
+      hasMore,
+      isLoadingNotes,
+      isBulkDeleting
+    } = this.state;
 
     return (
       <div className="App">
@@ -172,6 +285,7 @@ class App extends Component {
               note={note}
               newTag={newTag}
               submitNote={this.submitNote}
+              autosaveNote={this.autosaveNote}
               showTagForm={this.showTagForm}
               closeTagForm={this.closeTagForm}
               submitTag={this.submitTag}
@@ -185,6 +299,13 @@ class App extends Component {
               deleteNote={this.deleteNote}
               searchQuery={searchQuery}
               setSearchQuery={this.setSearchQuery}
+              filters={filters}
+              setFilter={this.setFilter}
+              selectedNoteIds={selectedNoteIds}
+              toggleNoteSelection={this.toggleNoteSelection}
+              clearSelection={this.clearSelection}
+              bulkDeleteSelectedNotes={this.bulkDeleteSelectedNotes}
+              isBulkDeleting={isBulkDeleting}
               page={page}
               perPage={perPage}
               hasMore={hasMore}
