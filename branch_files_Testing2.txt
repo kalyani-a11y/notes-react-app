@@ -1,0 +1,17 @@
+Branch: Testing2
+Working tree status (git status --porcelain):
+- ?? branch_files_Testing2.txt
+- ?? branch_files_VSCETest.txt
+- ?? branch_files_current.txt
+
+Likely base branch:
+- upstream/master
+
+Commits on this branch not in upstream/master:
+- 3e362bb Added filter, autosave and bulk delete
+- cee00d2 Added Pagination and search functionality
+
+Files changed in commits on this branch vs upstream/master:
+- src/App.js
+- src/components/List.js
+- src/components/Note.js

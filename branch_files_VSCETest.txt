@@ -1,0 +1,14 @@
+Branch: VSCETest
+
+Uncommitted changes (git status --porcelain):
+- ?? branch_files_Testing2.txt
+
+Most likely base branch:
+- upstream/master
+
+Commits on VSCETest not in upstream/master:
+- cee00d2 Added Pagination and search functionality
+
+Files changed in commits on this branch vs upstream/master:
+- src/App.js
+- src/components/List.js
