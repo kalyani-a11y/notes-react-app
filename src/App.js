@@ -15,7 +15,12 @@ class App extends Component {
       notes: [],
       note: {},
       newTag: false,
-      error: ''
+      error: '',
+      searchQuery: '',
+      page: 1,
+      perPage: 12,
+      hasMore: true,
+      isLoadingNotes: false
     };
   }
 
@@ -26,10 +31,57 @@ class App extends Component {
     })
   }
 
-  getNotes = () => {
-    axios.get(urlFor('notes'))
-    .then((res) => this.setState({notes: res.data}) )
-    .catch((err) => console.log(err.response.data) );
+  getNotes = (options = {}) => {
+    const nextQuery =
+      options.searchQuery !== undefined ? options.searchQuery : this.state.searchQuery;
+    const nextPage = options.page !== undefined ? options.page : this.state.page;
+    const nextPerPage = options.perPage !== undefined ? options.perPage : this.state.perPage;
+
+    this.setState({ isLoadingNotes: true });
+
+    // Rails API expectation:
+    // - Search: `search` (string)
+    // - Pagination: `page` and `per_page`
+    // Note: we omit empty search to avoid sending `search=`.
+    const params = {
+      page: nextPage,
+      per_page: nextPerPage
+    };
+    if (nextQuery && nextQuery.trim().length > 0) {
+      params.search = nextQuery.trim();
+    }
+
+    axios
+      .get(urlFor('notes'), { params })
+      .then((res) => {
+        const notes = Array.isArray(res.data) ? res.data : [];
+        this.setState({
+          notes,
+          searchQuery: nextQuery,
+          page: nextPage,
+          perPage: nextPerPage,
+          // If the server returns fewer than per_page items, we assume there's no next page.
+          hasMore: notes.length >= nextPerPage,
+          isLoadingNotes: false
+        });
+      })
+      .catch((err) => {
+        this.setState({ isLoadingNotes: false });
+        console.log(err.response ? err.response.data : err);
+      });
+  }
+
+  // PUBLIC_INTERFACE
+  setSearchQuery = (searchQuery) => {
+    /** Update search query and refresh notes from page 1. */
+    this.getNotes({ searchQuery, page: 1 });
+  }
+
+  // PUBLIC_INTERFACE
+  goToPage = (page) => {
+    /** Navigate to a specific page number and refresh notes. */
+    if (!page || page < 1) return;
+    this.getNotes({ page });
   }
 
   getNote = (id) => {
@@ -48,7 +100,11 @@ class App extends Component {
 
   submitNote = (data, id) => {
     this.performSubmissionRequest(data, id)
-    .then((res) => this.setState({ showNote: false }) )
+    .then((res) => {
+      this.setState({ showNote: false });
+      // Refresh current list view (preserve current search/page).
+      this.getNotes();
+    })
     .catch((err) => {
       const { errors } = err.response.data;
       if (errors.content) {
@@ -62,7 +118,13 @@ class App extends Component {
   deleteNote = (id) => {
     const newNotesState = this.state.notes.filter((note) => note.id !== id );
     axios.delete(urlFor(`notes/${id}`) )
-    .then((res) => this.setState({ notes: newNotesState }) )
+    .then((res) => {
+      this.setState({ notes: newNotesState });
+      // If we deleted the last item on a page, try stepping back a page.
+      if (newNotesState.length === 0 && this.state.page > 1) {
+        this.getNotes({ page: this.state.page - 1 });
+      }
+    })
     .catch((err) => console.log(err.response.data) );
   }
 
@@ -98,7 +160,7 @@ class App extends Component {
   }
 
   render() {
-    const { showNote, notes, note, newTag, error } = this.state;
+    const { showNote, notes, note, newTag, error, searchQuery, page, perPage, hasMore, isLoadingNotes } = this.state;
 
     return (
       <div className="App">
@@ -121,6 +183,13 @@ class App extends Component {
               notes={notes}
               getNote={this.getNote}
               deleteNote={this.deleteNote}
+              searchQuery={searchQuery}
+              setSearchQuery={this.setSearchQuery}
+              page={page}
+              perPage={perPage}
+              hasMore={hasMore}
+              isLoadingNotes={isLoadingNotes}
+              goToPage={this.goToPage}
             /> }
       </div>
     );
